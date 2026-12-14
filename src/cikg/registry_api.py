@@ -1,9 +1,11 @@
 import json
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from binascii import Error
 from datetime import UTC, datetime
 from secrets import compare_digest
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -173,3 +175,85 @@ def list_revisions(request: Request, after: int = 0, authorization: str | None =
                                .order_by(CatalogRevision.revision).limit(100)).all()
         return [{"revision": row.revision, "resource": row.resource, "actor": row.actor,
                  "occurred_at": row.occurred_at} for row in rows]
+
+
+CATALOG_MODELS = {
+    "products": Product,
+    "components": Component,
+    "repositories": Repository,
+    "branch-policies": BranchPolicy,
+    "dependencies": Dependency,
+    "knowledge-repositories": KnowledgeRepository,
+}
+
+
+def catalog_model(resource):
+    model = CATALOG_MODELS.get(resource)
+    if model is None:
+        raise HTTPException(404, "Unknown catalog resource")
+    return model
+
+
+def serialize(row):
+    return {column.name: getattr(row, column.name) for column in row.__table__.columns}
+
+
+@router.get("/catalog/{resource}")
+def catalog_page(resource: str, request: Request, response: Response,
+                 limit: int = Query(100, ge=1, le=100), cursor: str | None = None,
+                 authorization: str | None = Header(None)):
+    authorize(request, authorization)
+    model = catalog_model(resource)
+    with Session(request.app.state.engine) as session:
+        current = session.scalar(select(func.max(CatalogRevision.revision))) or 0
+        after = ""
+        if cursor:
+            try:
+                data = json.loads(urlsafe_b64decode(cursor).decode())
+                if data["resource"] != resource or data["revision"] != current:
+                    raise ValueError("Cursor expired")
+                after = data["after"]
+                if not isinstance(after, str):
+                    raise ValueError("Invalid cursor")
+            except (ValueError, TypeError, KeyError, Error) as exc:
+                raise HTTPException(400, "Invalid or expired cursor") from exc
+        rows = session.scalars(select(model).where(model.id > after)
+                               .order_by(model.id).limit(limit + 1)).all()
+        next_cursor = None
+        if len(rows) > limit:
+            next_cursor = urlsafe_b64encode(json.dumps({
+                "resource": resource, "revision": current, "after": rows[limit - 1].id,
+            }).encode()).decode()
+        response.headers["ETag"] = f'"{current}"'
+        return {"items": [serialize(row) for row in rows[:limit]], "next_cursor": next_cursor}
+
+
+@router.put("/catalog/{resource}/{resource_id}")
+def update_catalog(resource: str, resource_id: str, body: SlugInput, request: Request,
+                   authorization: str | None = Header(None)):
+    authorize(request, authorization)
+    model = catalog_model(resource)
+    if model not in (Product, Component):
+        raise HTTPException(405, "Resource update not supported")
+    with Session(request.app.state.engine) as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        current = session.scalar(select(func.max(CatalogRevision.revision))) or 0
+        expected = request.headers.get("If-Match")
+        if expected is None:
+            raise HTTPException(428, "If-Match required")
+        if expected != f'"{current}"':
+            raise HTTPException(412, "Catalog revision mismatch")
+        row = session.get(model, resource_id)
+        if row is None:
+            raise HTTPException(404, "Resource not found")
+        before = serialize(row)
+        row.slug = body.slug
+        after = serialize(row)
+        session.add(CatalogRevision(resource=model.__tablename__,
+                                    payload=json.dumps({"operation": "update", "before": before, "after": after}),
+                                    actor="registry-admin", occurred_at=datetime.now(UTC).isoformat()))
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            raise HTTPException(409, "Catalog constraint violation") from exc
+        return after
