@@ -22,3 +22,10 @@ def test_readiness(tmp_path):
     with TestClient(create_app(settings)) as client:
         assert client.get("/health/ready").status_code == 200
         assert client.get("/health/live").json() == {"status": "alive"}
+
+
+def test_readiness_unavailable(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'missing' / 'test.db'}")
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/health/ready").status_code == 503
+        assert client.get("/health/live").status_code == 200
