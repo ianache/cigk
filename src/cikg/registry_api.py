@@ -1,3 +1,5 @@
+import json
+from datetime import UTC, datetime
 from secrets import compare_digest
 from uuid import uuid4
 
@@ -7,7 +9,17 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from cikg.registry import BranchPolicy, Component, ComponentRepository, Product, ProductComponent, Repository
+from cikg.registry import (
+    BranchPolicy,
+    CatalogRevision,
+    Component,
+    ComponentRepository,
+    Dependency,
+    KnowledgeRepository,
+    Product,
+    ProductComponent,
+    Repository,
+)
 
 router = APIRouter(prefix="/v1")
 
@@ -31,8 +43,14 @@ def authorize(request: Request, authorization: str | None) -> None:
 
 def insert(request, model, values):
     with Session(request.app.state.engine) as session:
-        session.add(model(**values))
         try:
+            history = CatalogRevision(resource=model.__tablename__, payload=json.dumps(values),
+                                      actor="registry-admin", occurred_at=datetime.now(UTC).isoformat())
+            session.add(history)
+            session.flush()
+            if model is Dependency:
+                values["catalog_revision"] = history.revision
+            session.add(model(**values))
             session.commit()
         except IntegrityError as exc:
             raise HTTPException(409, "Catalog constraint violation") from exc
@@ -112,3 +130,41 @@ def list_components(request: Request, authorization: str | None = Header(None)):
     with Session(request.app.state.engine) as session:
         rows = session.scalars(select(Component).order_by(Component.id).limit(100)).all()
         return [{"id": row.id, "slug": row.slug} for row in rows]
+
+
+class DependencyInput(BaseModel):
+    consumer_id: str
+    provider_id: str
+    kind: str = Field(min_length=1, max_length=64)
+
+
+class KnowledgeInput(BaseModel):
+    repository_id: str
+    scope: str = Field(pattern=r"^(organization|product)$")
+    product_id: str | None = None
+    branch: str = Field(min_length=1, max_length=255)
+    status_filter: str = Field(default="stable", pattern=r"^(draft|stable|deprecated)$")
+
+
+@router.post("/dependencies", status_code=201)
+def create_dependency(body: DependencyInput, request: Request, authorization: str | None = Header(None)):
+    authorize(request, authorization)
+    return insert(request, Dependency, {"id": str(uuid4()), **body.model_dump()})
+
+
+@router.post("/knowledge-repositories", status_code=201)
+def create_knowledge(body: KnowledgeInput, request: Request, authorization: str | None = Header(None)):
+    authorize(request, authorization)
+    if (body.scope == "product") != (body.product_id is not None):
+        raise HTTPException(422, "Scope and product must agree")
+    return insert(request, KnowledgeRepository, {"id": str(uuid4()), **body.model_dump()})
+
+
+@router.get("/catalog-revisions")
+def list_revisions(request: Request, after: int = 0, authorization: str | None = Header(None)):
+    authorize(request, authorization)
+    with Session(request.app.state.engine) as session:
+        rows = session.scalars(select(CatalogRevision).where(CatalogRevision.revision > after)
+                               .order_by(CatalogRevision.revision).limit(100)).all()
+        return [{"revision": row.revision, "resource": row.resource, "actor": row.actor,
+                 "occurred_at": row.occurred_at} for row in rows]
