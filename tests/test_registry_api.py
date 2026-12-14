@@ -19,3 +19,39 @@ def test_registry_api(tmp_path):
         binding = {"product_id": p.json()["id"], "component_id": c.json()["id"]}
         assert client.post("/v1/bindings", json=binding, headers=headers).status_code == 201
         assert client.get("/v1/products", headers=headers).json() == [p.json()]
+
+
+def test_registry_history(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'history.db'}", registry_token="secret")
+    with TestClient(create_app(settings)) as client:
+        Base.metadata.create_all(client.app.state.engine)
+        h = {"Authorization": "Bearer secret"}
+        p = client.post("/v1/products", json={"slug": "cgo"}, headers=h).json()
+        c = client.post("/v1/components", json={"slug": "vehicle"}, headers=h).json()
+        r = client.post("/v1/repositories", json={
+            "provider": "gitlab", "instance": "git.example.com", "external_id": "1",
+            "clone_url": "https://git.example.com/team/vehicle.git",
+        }, headers=h)
+        assert r.status_code == 201
+        rid = r.json()["id"]
+        binding = {"component_id": c["id"], "repository_id": rid, "path_prefix": "src"}
+        assert client.post("/v1/repository-bindings", json=binding, headers=h).status_code == 201
+        assert client.post("/v1/repository-bindings", json={**binding, "path_prefix": "../bad"},
+                           headers=h).status_code == 422
+        assert client.post("/v1/branch-policies", json={
+            "repository_id": rid, "pattern": "main", "enabled": True, "revision": 1,
+        }, headers=h).status_code == 201
+        assert client.get("/v1/components", headers=h).json() == [c]
+        assert client.post("/v1/dependencies", json={
+            "consumer_id": c["id"], "provider_id": c["id"], "kind": "SHARED_LIBRARY",
+        }, headers=h).status_code == 201
+        kb = {"repository_id": rid, "scope": "product", "product_id": p["id"], "branch": "main"}
+        assert client.post("/v1/knowledge-repositories", json=kb, headers=h).status_code == 201
+        assert client.post("/v1/knowledge-repositories", json={**kb, "product_id": None},
+                           headers=h).status_code == 422
+        before = client.get("/v1/catalog-revisions", headers=h).json()
+        assert len(before) == 7
+        assert client.post("/v1/products", json={"slug": "cgo"}, headers=h).status_code == 409
+        assert client.get("/v1/catalog-revisions", headers=h).json() == before
+        assert client.get("/v1/catalog-revisions", headers=h,
+                          params={"after": before[-1]["revision"]}).json() == []
