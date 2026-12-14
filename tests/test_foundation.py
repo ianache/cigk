@@ -1,7 +1,7 @@
+from cikg.config import Settings
 from fastapi.testclient import TestClient
 
 from cikg.api import create_app
-from cikg.config import Settings
 from cikg.db import create_database_engine
 
 
