@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -44,6 +44,11 @@ def authorize(request: Request, authorization: str | None) -> None:
 def insert(request, model, values):
     with Session(request.app.state.engine) as session:
         try:
+            session.execute(text("BEGIN IMMEDIATE"))
+            current = session.scalar(select(func.max(CatalogRevision.revision))) or 0
+            expected = request.headers.get("If-Match")
+            if expected is not None and expected != f'"{current}"':
+                raise HTTPException(412, "Catalog revision mismatch")
             history = CatalogRevision(resource=model.__tablename__, payload=json.dumps(values),
                                       actor="registry-admin", occurred_at=datetime.now(UTC).isoformat())
             session.add(history)
@@ -135,7 +140,7 @@ def list_components(request: Request, authorization: str | None = Header(None)):
 class DependencyInput(BaseModel):
     consumer_id: str
     provider_id: str
-    kind: str = Field(min_length=1, max_length=64)
+    kind: str = Field(pattern=r"^(SYNCHRONOUS_API|ASYNCHRONOUS_EVENT|SHARED_LIBRARY|SHARED_DATABASE|AUTHENTICATION|DATA_CONTRACT|CONFIGURATION|INFRASTRUCTURE|FUNCTIONAL_DEPENDENCY)$")
 
 
 class KnowledgeInput(BaseModel):
