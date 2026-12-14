@@ -1,6 +1,6 @@
 from fnmatch import fnmatchcase
 
-from sqlalchemy import Boolean, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cikg.db import Base
@@ -54,3 +54,32 @@ class BranchPolicy(Base):
 def branch_allowed(branch: str, rules: list[tuple[str, bool]]) -> bool:
     matches = [enabled for pattern, enabled in rules if fnmatchcase(branch, pattern)]
     return bool(matches) and all(matches)
+
+
+class CatalogRevision(Base):
+    __tablename__ = "catalog_revisions"
+    revision: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    resource: Mapped[str] = mapped_column(String(128))
+    payload: Mapped[str] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(String(128))
+    occurred_at: Mapped[str] = mapped_column(String(40))
+
+
+class Dependency(Base):
+    __tablename__ = "dependencies"
+    __table_args__ = (UniqueConstraint("consumer_id", "provider_id", "kind", "catalog_revision"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    consumer_id: Mapped[str] = mapped_column(ForeignKey("components.id"), index=True)
+    provider_id: Mapped[str] = mapped_column(ForeignKey("components.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(64))
+    catalog_revision: Mapped[int] = mapped_column(ForeignKey("catalog_revisions.revision"))
+
+
+class KnowledgeRepository(Base):
+    __tablename__ = "knowledge_repositories"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id"), index=True)
+    scope: Mapped[str] = mapped_column(String(16))
+    product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id"), index=True)
+    branch: Mapped[str] = mapped_column(String(255))
+    status_filter: Mapped[str] = mapped_column(String(32))
