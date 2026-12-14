@@ -66,3 +66,25 @@ def test_revision_precondition(tmp_path):
         assert client.post("/v1/products", json={"slug": "sigo"}, headers=h).status_code == 412
         h["If-Match"] = '"1"'
         assert client.post("/v1/products", json={"slug": "sigo"}, headers=h).status_code == 201
+
+
+def test_catalog_page_and_update(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'page.db'}", registry_token="secret")
+    with TestClient(create_app(settings)) as client:
+        Base.metadata.create_all(client.app.state.engine)
+        h = {"Authorization": "Bearer secret"}
+        p = client.post("/v1/products", json={"slug": "cgo"}, headers=h).json()
+        client.post("/v1/products", json={"slug": "sigo"}, headers=h)
+        page = client.get("/v1/catalog/products", params={"limit": 1}, headers=h)
+        assert page.status_code == 200
+        cursor = page.json()["next_cursor"]
+        second = client.get("/v1/catalog/products", params={"cursor": cursor}, headers=h)
+        assert len(second.json()["items"]) == 1
+        assert second.json()["items"] != page.json()["items"]
+        url = f"/v1/catalog/products/{p['id']}"
+        assert client.put(url, json={"slug": "cgo2"}, headers=h).status_code == 428
+        assert client.put(url, json={"slug": "cgo2"}, headers={**h, "If-Match": '"0"'}).status_code == 412
+        assert client.put(url, json={"slug": "cgo2"},
+                          headers={**h, "If-Match": page.headers["ETag"]}).status_code == 200
+        assert client.get("/v1/catalog/products", params={"cursor": cursor}, headers=h).status_code == 400
+        assert client.get("/v1/catalog/products", params={"limit": 101}, headers=h).status_code == 422
