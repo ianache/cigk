@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from cikg.config import Settings
 from cikg.db import create_database_engine
+from cikg.registry_api import router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -35,6 +36,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(status_code=503, content={"status": "not_ready"})
         return {"status": "ready"}
 
+    app.include_router(router)
+    app.state.registry_token = configuration.registry_token
     return app
 
 
