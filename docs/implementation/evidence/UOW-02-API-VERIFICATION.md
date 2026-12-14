@@ -1,0 +1,2 @@
+# API increment verification
+CI #38 (49220555615), commit 7b8b1e2: 7 tests passed, 141/141 lines, Ruff passed. Spikes #30 (49220555669) passed. New repository endpoints require fresh CI. Remaining: revision transactions, conflict validation, audit, full pagination, logical deletion, dependencies and KB registration. HTTPS URL shape validation is not SSRF protection; cloning remains outside this UOW.

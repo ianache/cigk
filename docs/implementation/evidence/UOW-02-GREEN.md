@@ -1,0 +1,2 @@
+# Initial GREEN evidence
+CI #36 (49220334522), commit 288aa08: Ruff passed, 6 tests passed, 93/93 lines covered, upgrade/downgrade/upgrade passed. One warning. Subsequent API increment is not covered by these results. Static bearer token is a temporary MVP administrative mechanism, not OIDC or per-user RBAC. Remaining registry endpoints, revision history, pagination and policy configuration validation are pending.
