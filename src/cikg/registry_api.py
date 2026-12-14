@@ -214,7 +214,7 @@ def catalog_page(resource: str, request: Request, response: Response,
                     raise ValueError("Cursor expired")
                 after = data["after"]
                 if not isinstance(after, str):
-                    raise ValueError("Invalid cursor")
+                    raise TypeError("Invalid cursor")
             except (ValueError, TypeError, KeyError, Error) as exc:
                 raise HTTPException(400, "Invalid or expired cursor") from exc
         rows = session.scalars(select(model).where(model.id > after)
