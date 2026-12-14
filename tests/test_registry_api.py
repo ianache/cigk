@@ -55,3 +55,14 @@ def test_registry_history(tmp_path):
         assert client.get("/v1/catalog-revisions", headers=h).json() == before
         assert client.get("/v1/catalog-revisions", headers=h,
                           params={"after": before[-1]["revision"]}).json() == []
+
+
+def test_revision_precondition(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'revision.db'}", registry_token="secret")
+    with TestClient(create_app(settings)) as client:
+        Base.metadata.create_all(client.app.state.engine)
+        h = {"Authorization": "Bearer secret", "If-Match": '"0"'}
+        assert client.post("/v1/products", json={"slug": "cgo"}, headers=h).status_code == 201
+        assert client.post("/v1/products", json={"slug": "sigo"}, headers=h).status_code == 412
+        h["If-Match"] = '"1"'
+        assert client.post("/v1/products", json={"slug": "sigo"}, headers=h).status_code == 201
