@@ -1,0 +1,21 @@
+name: Technical spikes
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  feasibility:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        spike: [s01, s02, s03, s04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - if: matrix.spike == 's01'
+        run: python -m pip install tree-sitter tree-sitter-java tree-sitter-python tree-sitter-javascript tree-sitter-typescript tree-sitter-kotlin tree-sitter-dart
+      - run: python -m pip freeze
+      - run: pytest -v spikes/test_spikes.py -k ${{ matrix.spike }}
