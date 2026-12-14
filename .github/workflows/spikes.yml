@@ -14,8 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install pytest
+      - run: python -m pip install -c constraints-ci.txt pytest
       - if: matrix.spike == 's01'
-        run: python -m pip install tree-sitter tree-sitter-java tree-sitter-python tree-sitter-javascript tree-sitter-typescript tree-sitter-kotlin tree-sitter-dart
+        run: python -m pip install -r requirements-spikes.txt
       - run: python -m pip freeze
       - run: pytest -v spikes/test_spikes.py -k ${{ matrix.spike }}
