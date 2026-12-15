@@ -6,7 +6,7 @@ from secrets import compare_digest
 from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -229,12 +229,18 @@ def catalog_page(resource: str, request: Request, response: Response,
 
 
 @router.put("/catalog/{resource}/{resource_id}")
-def update_catalog(resource: str, resource_id: str, body: SlugInput, request: Request,
+def update_catalog(resource: str, resource_id: str, body: dict, request: Request,
                    authorization: str | None = Header(None)):
     authorize(request, authorization)
     model = catalog_model(resource)
-    if model not in (Product, Component):
-        raise HTTPException(405, "Resource update not supported")
+    schemas = {Product: SlugInput, Component: SlugInput, Repository: RepositoryInput,
+               BranchPolicy: PolicyInput, Dependency: DependencyInput, KnowledgeRepository: KnowledgeInput}
+    try:
+        values = schemas[model].model_validate(body).model_dump()
+    except ValidationError as exc:
+        raise HTTPException(422, "Invalid resource") from exc
+    if model is KnowledgeRepository and (values["scope"] == "product") != (values["product_id"] is not None):
+        raise HTTPException(422, "Scope and product must agree")
     with Session(request.app.state.engine) as session:
         session.execute(text("BEGIN IMMEDIATE"))
         current = session.scalar(select(func.max(CatalogRevision.revision))) or 0
@@ -247,7 +253,10 @@ def update_catalog(resource: str, resource_id: str, body: SlugInput, request: Re
         if row is None:
             raise HTTPException(404, "Resource not found")
         before = serialize(row)
-        row.slug = body.slug
+        for key, value in values.items():
+            setattr(row, key, value)
+        if model is Dependency:
+            row.catalog_revision = current + 1
         after = serialize(row)
         session.add(CatalogRevision(resource=model.__tablename__,
                                     payload=json.dumps({"operation": "update", "before": before, "after": after}),
